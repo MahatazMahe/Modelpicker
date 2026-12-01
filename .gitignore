@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Virtual environment (never upload this to GitHub)
+.venv/
+venv/
+
+# Editor / OS files
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Files the app creates while running (added in later milestones)
+runs.db
+models/
+
+docs/LEARNING_GUIDE.md
