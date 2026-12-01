@@ -47,7 +47,7 @@ The logic lives in the `modelpicker/` package and the page lives in `app.py`. Th
 You need Python 3.10 or newer. The tests pass on both pandas 2.2 and pandas 3.
 
 ```powershell
-git clone https://github.com/MahatazMahe/modelpicker.git
+git clone https://github.com/MahatazMahe/Modelpicker.git
 cd modelpicker
 
 python -m venv .venv
