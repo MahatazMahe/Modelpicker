@@ -74,7 +74,7 @@ print(report.issues_table().head())    # the most serious problems first
 
 | Problem | Fix |
 |---|---|
-| `Could not open requirements file` | You are in the wrong folder. Run `cd modelpicker` so that `app.py` is in the current folder. |
+| `Could not open requirements file` | You are in the wrong folder. Run `cd Modelpicker` so that `app.py` is in the current folder. |
 | PowerShell refuses to run `activate` | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, then try again. |
 | `streamlit` is not recognised | The virtual environment is not active. Run the `activate` line again. |
 
