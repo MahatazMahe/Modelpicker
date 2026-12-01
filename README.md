@@ -48,7 +48,7 @@ You need Python 3.10 or newer. The tests pass on both pandas 2.2 and pandas 3.
 
 ```powershell
 git clone https://github.com/MahatazMahe/Modelpicker.git
-cd modelpicker
+cd Modelpicker
 
 python -m venv .venv
 .venv\Scripts\activate          # Mac / Linux: source .venv/bin/activate
