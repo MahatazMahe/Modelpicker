@@ -68,6 +68,11 @@ class QualityReport:
     issues: list[Issue] = field(default_factory=list)
     penalties: dict[str, float] = field(default_factory=dict)
     score: int = 100
+    # Lists of column names. The cleaning step (cleaner.py) reads these to decide
+    # which columns are useless for a model.
+    empty_columns: list[str] = field(default_factory=list)
+    constant_columns: list[str] = field(default_factory=list)
+    id_like_columns: list[str] = field(default_factory=list)
 
     @property
     def label(self) -> str:
@@ -176,6 +181,9 @@ def check_quality(df: pd.DataFrame) -> QualityReport:
     column_types: dict[str, str] = {}
     summary_rows = []
     constant_or_empty = 0
+    empty_columns: list[str] = []
+    constant_columns: list[str] = []
+    id_like_columns: list[str] = []
     wrong_type_cols = 0
     numeric_cols = 0
     numeric_cols_with_outliers = 0
@@ -199,6 +207,7 @@ def check_quality(df: pd.DataFrame) -> QualityReport:
         if col_type == EMPTY:
             issues.append(Issue("high", col, "Column is completely empty", "Drop this column."))
             constant_or_empty += 1
+            empty_columns.append(col)
             continue
         if miss_pct > HIGH_MISSING_PCT:
             issues.append(Issue("high", col, f"{miss_pct}% of values are missing",
@@ -215,6 +224,7 @@ def check_quality(df: pd.DataFrame) -> QualityReport:
             issues.append(Issue("medium", col, f"Every value is the same ({series.dropna().iloc[0]!r})",
                                 "Drop it. A column that never changes cannot help a model."))
             constant_or_empty += 1
+            constant_columns.append(col)
             continue
 
         # --- wrong type -----------------------------------------------------
@@ -231,6 +241,7 @@ def check_quality(df: pd.DataFrame) -> QualityReport:
         if _is_id_like(series, col_type, n_rows):
             issues.append(Issue("medium", col, "Looks like an ID (every value is different)",
                                 "Exclude it from training. IDs do not predict anything."))
+            id_like_columns.append(col)
         elif col_type in (CATEGORICAL, TEXT) and unique_n > HIGH_CARDINALITY:
             issues.append(Issue("low", col, f"{unique_n} different categories",
                                 "Too many categories for most models. Group rare ones or drop it."))
@@ -281,4 +292,6 @@ def check_quality(df: pd.DataFrame) -> QualityReport:
         column_types=column_types,
         column_summary=pd.DataFrame(summary_rows),
         issues=issues, penalties=penalties, score=score,
+        empty_columns=empty_columns, constant_columns=constant_columns,
+        id_like_columns=id_like_columns,
     )

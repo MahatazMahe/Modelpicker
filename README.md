@@ -4,15 +4,17 @@ A no-code AutoML assistant for CSV data. You upload a file, pick the column you 
 
 Course project for CSE 466 (Python-Based Project Development).
 
-> **Status: Milestone 1 of 5 is finished (about 25%).** The data-checking step works end to end and is covered by 51 automated tests. Model training comes in the next milestones. See the [roadmap](#roadmap).
+> **Status: Milestones 1 and 2 of 5 are finished (about 45%).** The app checks the data, then cleans it and splits it into training and test rows, covered by 107 automated tests. Model training comes next. See the [roadmap](#roadmap).
 
 ![ModelPicker data quality report](docs/screenshot.png)
 
+![ModelPicker data preparation](docs/screenshot_step2.png)
+
 ## Why this project
 
-A machine learning model is only as good as its data. Many people have a CSV file but no experience with ML, and they never find out that their file has missing values, duplicate rows or numbers stored as text. ModelPicker looks at the data first, explains what is wrong in plain language, and gives it a score from 0 to 100. Later milestones turn the checked data into a trained model.
+A machine learning model is only as good as its data. Many people have a CSV file but no experience with ML, and they never find out that their file has missing values, duplicate rows or numbers stored as text. ModelPicker looks at the data first, explains what is wrong in plain language, and gives it a score from 0 to 100. Once the data is checked, ModelPicker cleans it and keeps some rows back for testing, so later milestones can train a model and judge it fairly.
 
-## What works today (Milestone 1)
+## What works today (Milestones 1 and 2)
 
 | Feature | Details |
 |---|---|
@@ -21,7 +23,11 @@ A machine learning model is only as good as its data. Many people have a CSV fil
 | Data quality report | Missing values (blank text counts too), duplicate rows, constant and empty columns, outliers, ID-like columns, very small datasets |
 | Quality score | 0 to 100, with a table that shows exactly where each point was lost |
 | Web page | Upload a file or pick a sample, then browse the preview, columns, issues and charts |
-| Tests | 51 pytest tests, including one that opens the whole page |
+| Choose the target | Pick the column to predict. ModelPicker decides classification (a category) or regression (a number), and you can override it |
+| Cleaning | Removes duplicate rows and rows without a target, drops useless columns with a reason, fills gaps (median for numbers, most common value for categories), turns categories into numbers (one-hot) and scales numbers |
+| Fair train/test split | 80% of the rows train, 20% are kept back. Stratified when possible, with a fixed random seed. Cleaning is learned from the training rows only, so no test information leaks in |
+| Cleaning log | The page lists every step, every dropped column with its reason, a before-and-after view, and the accuracy of a model that always guesses the most common class |
+| Tests | 107 pytest tests, including ones that open the whole page |
 
 ## How it works
 
@@ -30,17 +36,17 @@ flowchart LR
     A[CSV file] --> B["loader.py<br/>read the file safely"]
     B --> C["quality.py<br/>find problems, give a score"]
     C --> D["app.py<br/>show the report"]
-    D -.-> E["Milestone 2<br/>clean the data"]
+    D --> E["cleaner.py<br/>clean, encode, split train/test"]
     E -.-> F["Milestone 3<br/>train and compare models"]
     F -.-> G["Milestone 4<br/>charts and explanation"]
     G -.-> H["Milestone 5<br/>save run history"]
     classDef done fill:#d1fae5,stroke:#059669,color:#064e3b
     classDef next fill:#f3f4f6,stroke:#9ca3af,color:#374151,stroke-dasharray: 4 3
-    class A,B,C,D done
-    class E,F,G,H next
+    class A,B,C,D,E done
+    class F,G,H next
 ```
 
-The logic lives in the `modelpicker/` package and the page lives in `app.py`. The page only calls two functions, `load_csv()` and `check_quality()`, and displays what they return. This keeps the logic testable without a browser.
+The logic lives in the `modelpicker/` package and the page lives in `app.py`. The page only calls three functions, `load_csv()`, `check_quality()` and `prepare_data()`, and displays what they return. This keeps the logic testable without a browser.
 
 ## Quick start
 
@@ -68,6 +74,15 @@ from modelpicker.quality import check_quality
 report = check_quality(load_csv("sample_data/student_performance_messy.csv").df)
 print(report.score, report.label)      # 68 Fair
 print(report.issues_table().head())    # the most serious problems first
+```
+
+```python
+from modelpicker.cleaner import prepare_data
+
+prep = prepare_data(load_csv("sample_data/student_performance_messy.csv").df, target="passed")
+print(prep.task, len(prep.X_train), len(prep.X_test))   # classification 240 60
+print(prep.log_table())                                  # what was done, step by step
+print(prep.dropped_table())                              # which columns were dropped, and why
 ```
 
 ### Troubleshooting
@@ -121,13 +136,29 @@ Outliers use the IQR rule: a value is flagged if it lies more than 1.5 × IQR be
 
 This is a simple rule-based score. It is not a scientific measure. The multipliers were chosen by judgement and checked against the two sample files. Every rule is in [`modelpicker/quality.py`](modelpicker/quality.py), and each one has a test.
 
+## How the data preparation works
+
+| Order | Step | Why |
+|---|---|---|
+| 1 | Treat blank text as missing | `"   "` is not a real value |
+| 2 | Drop rows with no target; remove duplicate rows | Nothing can be learned from them, and duplicates would end up in both train and test |
+| 3 | Decide classification or regression | Text or true/false target, or a number with few whole values, means classification |
+| 4 | Drop columns that cannot help, and say why | Empty, constant, free text, ID-like, over 50% missing, over 50 categories |
+| 5 | Convert text numbers, dates and true/false | Dates become `_year` and `_month` columns |
+| 6 | **Split into train and test** | This happens before any statistics are calculated |
+| 7 | Fit the cleaning on the training rows only | Medians, categories and scaling come from training data, then are applied to the test rows. Using test rows here would be data leakage |
+
+Worked example with the messy sample file and target `passed`: 312 rows become 300 after the 12 duplicates are removed, 240 rows train and 60 test. `student_id` (an ID) and `country` (one value) are dropped, and 11 columns go to the model. A model that always guesses the most common answer would be right 50% of the time, which is the number a real model must beat in Milestone 3.
+
 ## Design decisions
 
 - **Logic and page are separate.** `loader.py` and `quality.py` know nothing about Streamlit, so they can be tested directly and reused.
 - **Rules instead of machine learning for the quality check.** Every point of the score can be explained and tested.
 - **Friendly errors.** A bad file raises `DataLoadError`, and the page turns it into a clear message instead of a crash.
 - **Nothing depends on column names.** The checks look at the data itself, so they work on any CSV.
-- **All thresholds are named constants** at the top of `quality.py`, so changing a rule means changing one number.
+- **All thresholds are named constants** at the top of `quality.py` and `cleaner.py`, so changing a rule means changing one number.
+- **Split first, then learn the cleaning.** The cleaning pipeline is fitted on training rows only, which prevents data leakage. A test checks that the fill value really is the training median.
+- **Every dropped column has a reason** that is shown on the page, so nothing disappears silently.
 
 ## Tests
 
@@ -138,8 +169,9 @@ python -m pytest
 | File | Tests | Covers |
 |---|---|---|
 | `tests/test_loader.py` | 16 | Separators, encodings, empty and broken files, uploads that are read twice |
-| `tests/test_quality.py` | 33 | Type detection, every issue rule, the score and its limits |
-| `tests/test_app.py` | 2 | The page starts and shows the right numbers for a sample file |
+| `tests/test_quality.py` | 35 | Type detection, every issue rule, the score and its limits |
+| `tests/test_cleaner.py` | 51 | Classification vs regression, split sizes, no leakage, dropped columns, conversions, error cases, both sample files |
+| `tests/test_app.py` | 5 | The page starts, shows the report, and runs Step 2 including the "settings changed" warning |
 
 Each test builds a small table where the correct answer is known in advance and checks that the code finds it.
 
@@ -150,6 +182,7 @@ Each test builds a small table where the correct answer is known in advance and 
 - Type detection uses a 90% rule. Unusual formats can be misjudged.
 - Dates are detected by pattern only. The tool does not decide between day-first and month-first formats.
 - The quality score is a heuristic, as explained above.
+- The cleaning choices (median, most common value, one-hot, scaling) are fixed defaults. The user can only choose which columns to drop or keep.
 - No models are trained yet.
 
 ## Roadmap
@@ -157,15 +190,15 @@ Each test builds a small table where the correct answer is known in advance and 
 | Milestone | Share | What it adds | Done when |
 |---|---|---|---|
 | 1. Check the data | 25% | CSV loader, quality report, score, page, tests | Finished |
-| 2. Prepare the data | 20% | Choose the target column, detect classification or regression, fill gaps, encode categories, scale numbers, drop useless columns | The cleaned table has no gaps and the cleaning steps are listed on screen |
+| 2. Prepare the data | 20% | Choose the target column, detect classification or regression, fill gaps, encode categories, scale numbers, drop useless columns | Finished. The cleaned table has no gaps and the cleaning steps are listed on screen |
 | 3. Train and compare models | 25% | Several models trained with cross-validation, a baseline to beat, a leaderboard | A leaderboard ranks the models and the best one clearly beats the baseline |
 | 4. Explain the results | 15% | Confusion matrix or actual-vs-predicted chart, feature importance, a plain-English summary, download of the best model | A user can read why the best model won and download it |
 | 5. History and polish | 15% | SQLite run history, error handling, demo data, final report | Past runs can be compared and the app is ready to demo |
 
-Planned new modules: `cleaner.py` (Milestone 2), `trainer.py` (Milestone 3), `explain.py` (Milestone 4) and `history.py` (Milestone 5).
+Planned new modules: `trainer.py` (Milestone 3), `explain.py` (Milestone 4) and `history.py` (Milestone 5).
 
 - [x] Milestone 1: check the data
-- [ ] Milestone 2: prepare the data
+- [x] Milestone 2: prepare the data
 - [ ] Milestone 3: train and compare models
 - [ ] Milestone 4: explain the results
 - [ ] Milestone 5: history and polish
@@ -177,16 +210,19 @@ modelpicker/
 ├── app.py                     Streamlit page
 ├── modelpicker/
 │   ├── loader.py              Reads CSV files safely
-│   └── quality.py             Quality checks and score
+│   ├── quality.py             Quality checks and score
+│   └── cleaner.py             Cleaning, encoding and train/test split
 ├── tests/
 │   ├── test_loader.py
 │   ├── test_quality.py
+│   ├── test_cleaner.py
 │   └── test_app.py
 ├── sample_data/
 │   ├── make_sample_data.py    Recreates the two sample files
 │   ├── student_performance_clean.csv
 │   └── student_performance_messy.csv
-├── docs/screenshot.png
+├── docs/screenshot.png        Step 1 page
+├── docs/screenshot_step2.png  Step 2 page
 ├── requirements.txt
 └── pytest.ini
 ```
@@ -199,7 +235,7 @@ modelpicker/
 | pandas, NumPy | Loading and analysing the data |
 | Streamlit | The web page |
 | pytest | Automated tests |
-| scikit-learn | Cleaning pipeline and models (Milestones 2 and 3) |
+| scikit-learn | Cleaning pipeline (Milestone 2) and models (Milestone 3) |
 | SQLite | Run history (Milestone 5) |
 
 ## Author

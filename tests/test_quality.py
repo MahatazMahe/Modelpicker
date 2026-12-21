@@ -182,3 +182,22 @@ def test_issues_are_sorted_most_serious_first():
 def test_issues_table_has_expected_columns():
     table = check_quality(tidy_frame(5)).issues_table()
     assert list(table.columns) == ["Severity", "Column", "Problem", "Advice"]
+
+
+# ---- name lists used by the cleaner (Milestone 2) ----------------------------
+def test_report_lists_empty_constant_and_id_columns():
+    df = tidy_frame()
+    df["nothing"] = np.nan
+    df["country"] = "BD"
+    df["student_id"] = np.arange(1000, 1200)
+    report = check_quality(df)
+    assert report.empty_columns == ["nothing"]
+    assert report.constant_columns == ["country"]
+    assert report.id_like_columns == ["student_id"]
+
+
+def test_name_lists_are_empty_for_a_tidy_table():
+    report = check_quality(tidy_frame())
+    assert report.empty_columns == []
+    assert report.constant_columns == []
+    assert report.id_like_columns == []
