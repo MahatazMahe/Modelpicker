@@ -1,4 +1,4 @@
-"""Creates two sample CSV files for testing and demos.
+"""Creates the sample CSV files for testing and demos.
 
 Run it from the project folder:   python sample_data/make_sample_data.py
 
@@ -6,6 +6,8 @@ Run it from the project folder:   python sample_data/make_sample_data.py
   duplicates, outliers, numbers stored as text, a constant column...).
   Good for showing off the quality checker.
 - student_performance_clean.csv : the same kind of data, but tidy.
+- house_prices.csv : a table where the price really depends on the other columns.
+  Good for showing off regression (predicting a number).
 
 We use a fixed random seed, so the files are identical every time.
 """
@@ -62,5 +64,21 @@ messy.loc[rng.choice(messy.index, 3, replace=False), "study_hours_per_week"] = [
 messy.loc[rng.choice(messy.index, 4, replace=False), "internet_access"] = "   "  # blank text
 messy = pd.concat([messy, messy.sample(12, random_state=1)], ignore_index=True)  # duplicates
 messy.to_csv(OUT / "student_performance_messy.csv", index=False)
+
+# --- house prices: a regression example with a real pattern ---------------------
+def make_houses(n: int) -> pd.DataFrame:
+    area = rng.integers(500, 3000, n)                       # square feet
+    bedrooms = np.clip((area / 700 + rng.normal(0, 0.7, n)).round(), 1, 6).astype(int)
+    age = rng.integers(0, 40, n)                            # years
+    city = rng.choice(["Dhaka", "Chattogram", "Sylhet"], n, p=[0.5, 0.3, 0.2])
+    city_bonus = pd.Series(city).map({"Dhaka": 40, "Chattogram": 15, "Sylhet": 0}).to_numpy()
+    price = 20 + 0.09 * area + 6 * bedrooms - 0.6 * age + city_bonus + rng.normal(0, 12, n)   # in lakh taka
+    houses = pd.DataFrame({"area_sqft": area, "bedrooms": bedrooms, "age_years": age,
+                           "city": city, "price_lakh": price.round(1)})
+    houses.loc[rng.choice(n, 8, replace=False), "age_years"] = np.nan   # a few gaps
+    return houses
+
+
+make_houses(250).to_csv(OUT / "house_prices.csv", index=False)
 
 print("Created:", *(p.name for p in sorted(OUT.glob("*.csv"))))

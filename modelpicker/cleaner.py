@@ -1,4 +1,4 @@
-"""Milestone 2: prepare the data for a machine learning model.
+"""Prepare the data for a machine learning model.
 
 The main function is `prepare_data(df, target)`. Given a table and the name of
 the column we want to predict (the "target"), it:
@@ -87,6 +87,12 @@ class PreparedData:
     n_rows_used: int = 0
     stratified: bool = False
     class_balance: pd.Series | None = None   # share of each class (classification only)
+    # What is needed to prepare NEW rows the same way (see transform_new_rows):
+    input_columns: list[str] = field(default_factory=list)       # original columns the model needs
+    conversions: dict[str, str] = field(default_factory=dict)    # column -> "number" / "true_false" / "date"
+    category_columns: list[str] = field(default_factory=list)    # columns that are one-hot encoded
+    # original column -> the model columns made from it (used to explain results per column)
+    feature_groups: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def baseline_accuracy(self) -> float | None:
@@ -153,6 +159,25 @@ def _as_text_labels(series: pd.Series) -> pd.Series:
 
 def _join(names: Iterable[str]) -> str:
     return ", ".join(names)
+
+
+def convert_columns(table: pd.DataFrame, conversions: dict[str, str]) -> pd.DataFrame:
+    """Apply the conversions (column -> kind) and return a new table.
+
+    Used both when learning from the data and when preparing new rows, so the two
+    can never disagree. A date column gets two new columns: `<col>_year` and `<col>_month`.
+    """
+    table = table.copy()
+    for col, kind in conversions.items():
+        if kind == "true_false":
+            table[col] = _true_false_to_numbers(table[col])
+        elif kind == "number":
+            table[col] = _to_numbers(table[col])
+        elif kind == "date":
+            dates = pd.to_datetime(table[col], errors="coerce", format="mixed")
+            table[f"{col}_year"] = dates.dt.year.astype("float64")
+            table[f"{col}_month"] = dates.dt.month.astype("float64")
+    return table
 
 
 # ---------------------------------------------------------------------------
@@ -276,23 +301,23 @@ def prepare_data(
         raise PrepareError("No usable columns are left to learn from.")
 
     # --- 6. fix columns stored in the wrong type ---------------------------------
+    input_columns = list(features)
+    conversions: dict[str, str] = {}
     for col in list(features):
         col_type = types[col]
         if col_type == BOOLEAN:
-            work[col] = _true_false_to_numbers(work[col])
+            conversions[col] = "true_false"
             steps.append(CleaningStep("Converted true/false to 1/0", col, "Numbers are easier for a model."))
         elif col_type == NUMBER_TEXT:
-            work[col] = _to_numbers(work[col])
+            conversions[col] = "number"
             steps.append(CleaningStep("Converted to numbers", col,
                                       "Removed commas and symbols from numbers stored as text."))
         elif col_type in (DATE_TEXT, DATETIME):
-            dates = pd.to_datetime(work[col], errors="coerce", format="mixed")
-            work[f"{col}_year"] = dates.dt.year.astype("float64")
-            work[f"{col}_month"] = dates.dt.month.astype("float64")
-            features.remove(col)
-            features += [f"{col}_year", f"{col}_month"]
+            conversions[col] = "date"
+            features[features.index(col):features.index(col) + 1] = [f"{col}_year", f"{col}_month"]
             steps.append(CleaningStep("Split date into parts", col,
                                       f"Created {col}_year and {col}_month."))
+    work = convert_columns(work, conversions)
 
     # A column that is still entirely empty after conversion could not be read.
     for col in list(features):
@@ -378,6 +403,14 @@ def prepare_data(
     if task == CLASSIFICATION:
         class_balance = y.value_counts(normalize=True).round(4).rename("share")
 
+    # Which model columns came from which original column?
+    feature_groups: dict[str, list[str]] = {col: [col] for col in numeric_cols}
+    if category_cols:
+        position = len(numeric_cols)
+        for col, cats in zip(category_cols, encoder.categories_):
+            feature_groups[col] = list(X_train_clean.columns[position:position + len(cats)])
+            position += len(cats)
+
     return PreparedData(
         task=task, target=target,
         X_train=X_train_clean, X_test=X_test_clean,
@@ -386,4 +419,29 @@ def prepare_data(
         steps=steps, dropped=dropped,
         n_rows_in=n_rows_in, n_rows_used=len(work),
         stratified=stratified, class_balance=class_balance,
+        input_columns=input_columns, conversions=conversions,
+        category_columns=list(category_cols), feature_groups=feature_groups,
     )
+
+
+def transform_new_rows(df: pd.DataFrame, prepared: PreparedData) -> pd.DataFrame:
+    """Prepare NEW rows (for example a file without the target column) for the model.
+
+    It repeats exactly what was done to the training rows: blank text becomes missing,
+    the same columns are converted, and the already-learned cleaning recipe is applied.
+    Nothing is learned from the new rows.
+    """
+    missing = [c for c in prepared.input_columns if c not in df.columns]
+    if missing:
+        raise PrepareError("The new file is missing these columns that the model needs: "
+                           + _join(missing) + ".")
+    work = df[prepared.input_columns]
+    work = work.mask(missing_mask(work))
+    work = convert_columns(work, prepared.conversions)
+    X = work[list(prepared.preprocessor.feature_names_in_)].copy()
+    for col in prepared.category_columns:
+        X[col] = _as_text_labels(X[col])
+    try:
+        return prepared.preprocessor.transform(X)
+    except ValueError as err:
+        raise PrepareError(f"The new rows could not be prepared: {err}") from None

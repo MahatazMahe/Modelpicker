@@ -184,7 +184,7 @@ def test_issues_table_has_expected_columns():
     assert list(table.columns) == ["Severity", "Column", "Problem", "Advice"]
 
 
-# ---- name lists used by the cleaner (Milestone 2) ----------------------------
+# ---- name lists used by the cleaner ----------------------------
 def test_report_lists_empty_constant_and_id_columns():
     df = tidy_frame()
     df["nothing"] = np.nan
